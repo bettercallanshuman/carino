@@ -1,4 +1,6 @@
 
+import { createClient } from './client';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CARIÑO — Storage Helpers (Private Buckets Architecture)
 // Handles signed uploads and signed URL generation for private 'covers' & 'audio'.
@@ -6,6 +8,7 @@
 
 export const BUCKET_COVERS = 'covers';
 export const BUCKET_AUDIO = 'audio';
+export const MAX_AUDIO_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB (Supabase Free tier bucket limit)
 
 /**
  * Returns the exact MIME type for any uploaded cover image.
@@ -182,31 +185,81 @@ export async function uploadCover(
 }
 
 /**
- * Uploads an audio file to the private 'audio' storage bucket.
- * Uses authenticated /api/upload/file with server admin verification and Supabase SSR client.
+ * Uploads an audio file directly to the private 'audio' Supabase Storage bucket
+ * using a server-minted signed upload URL (bypasses Vercel's 4.5 MB body limit
+ * and supports up to Supabase Storage's 50 MB bucket limit).
+ * Falls back to /api/upload/file only in local development mode when Supabase is unconfigured.
  */
 export async function uploadAudio(
   file: File
 ): Promise<{ path?: string; url?: string; error?: string }> {
   try {
-    const formData = new FormData();
-    formData.append('bucket', BUCKET_AUDIO);
-    formData.append('file', file);
-
-    const res = await fetch('/api/upload/file', {
-      method: 'POST',
-      body: formData,
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      return { error: err.error || 'Failed to upload audio file' };
+    if (file.size > MAX_AUDIO_SIZE_BYTES) {
+      return {
+        error: `Audio file is ${(file.size / (1024 * 1024)).toFixed(1)} MB, which exceeds the 50 MB storage limit.`,
+      };
     }
 
-    const data = await res.json();
+    // 1. Request a one-time signed upload token from the admin-protected server route
+    const signRes = await fetch('/api/upload/signed-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bucket: BUCKET_AUDIO,
+        filename: file.name,
+        contentType: file.type || 'audio/mpeg',
+        fileSize: file.size,
+      }),
+    });
+
+    const signData = await signRes.json().catch(() => ({}));
+    if (!signRes.ok) {
+      return { error: signData.error || 'Failed to authorize audio upload' };
+    }
+
+    // 2. Local development fallback when Supabase is unconfigured or in dev-cookie mode
+    if (signData.mock) {
+      const formData = new FormData();
+      formData.append('bucket', BUCKET_AUDIO);
+      formData.append('file', file);
+
+      const localRes = await fetch('/api/upload/file', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const localData = await localRes.json().catch(() => ({}));
+      if (!localRes.ok || !localData.path) {
+        return { error: localData.error || 'Failed to upload audio file' };
+      }
+
+      return {
+        path: localData.path,
+        url: localData.url || `/api/media?bucket=${BUCKET_AUDIO}&path=${encodeURIComponent(localData.path)}`,
+      };
+    }
+
+    const { path, token } = signData as { path?: string; token?: string };
+    if (!path || !token) {
+      return { error: 'Signed upload response missing path or token.' };
+    }
+
+    // 3. Upload binary directly from browser to Supabase Storage via uploadToSignedUrl
+    const supabase = createClient();
+    const { data, error } = await supabase.storage
+      .from(BUCKET_AUDIO)
+      .uploadToSignedUrl(path, token, file, {
+        contentType: file.type || 'audio/mpeg',
+      });
+
+    if (error) {
+      return { error: error.message || 'Failed to upload audio file' };
+    }
+
+    const uploadedPath = data?.path || path;
     return {
-      path: data.path,
-      url: data.url || `/api/media?bucket=${BUCKET_AUDIO}&path=${encodeURIComponent(data.path)}`,
+      path: uploadedPath,
+      url: `/api/media?bucket=${BUCKET_AUDIO}&path=${encodeURIComponent(uploadedPath)}`,
     };
   } catch (err) {
     return { error: err instanceof Error ? err.message : 'Unknown audio upload error' };

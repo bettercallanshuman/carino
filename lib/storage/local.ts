@@ -21,7 +21,17 @@ const ROOM_MEMBERS_FILE = path.join(STORAGE_DIR, 'room_members.json');
 const ROOM_STATE_FILE = path.join(STORAGE_DIR, 'room_state.json');
 const FAVORITES_FILE = path.join(STORAGE_DIR, 'favorites.json');
 
+function isReadOnlyServerlessRuntime(): boolean {
+  return (
+    Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+    process.cwd().startsWith('/var/task')
+  );
+}
+
 async function ensureDirs(bucket?: 'audio' | 'covers') {
+  if (isReadOnlyServerlessRuntime()) {
+    throw new Error('Local disk storage (.storage) is disabled in read-only serverless runtime.');
+  }
   if (!fsSync.existsSync(STORAGE_DIR)) {
     await fs.mkdir(STORAGE_DIR, { recursive: true });
   }

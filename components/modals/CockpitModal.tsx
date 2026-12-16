@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useLibraryStore } from '@/stores/libraryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useAuthStore } from '@/stores/authStore';
-import { uploadAudio, uploadCover } from '@/lib/supabase/storage';
+import { uploadAudio, uploadCover, MAX_AUDIO_SIZE_BYTES } from '@/lib/supabase/storage';
 import { broadcastCatalogChange } from '@/lib/realtime/catalogSync';
 import { CoverImage } from '@/components/ui/CoverImage';
 import type { Song, Banner } from '@/types';
@@ -135,6 +135,10 @@ function CockpitModalContent() {
       showToast('Audio file is required', 'error');
       return;
     }
+    if (newAudioFile.size > MAX_AUDIO_SIZE_BYTES) {
+      showToast(`Audio file exceeds the 50 MB storage limit (${(newAudioFile.size / (1024 * 1024)).toFixed(1)} MB)`, 'error');
+      return;
+    }
     if (!newCoverFile) {
       showToast('Cover artwork is required', 'error');
       return;
@@ -201,6 +205,10 @@ function CockpitModalContent() {
     if (!editingSong) return;
     if (!editTitle.trim() || !editArtist.trim() || !editAlbum.trim() || !editGenre.trim()) {
       showToast('Title, Artist, Album, and Genre are all required fields', 'error');
+      return;
+    }
+    if (replaceAudioFile && replaceAudioFile.size > MAX_AUDIO_SIZE_BYTES) {
+      showToast(`Audio file exceeds the 50 MB storage limit (${(replaceAudioFile.size / (1024 * 1024)).toFixed(1)} MB)`, 'error');
       return;
     }
 
@@ -623,7 +631,7 @@ function CockpitModalContent() {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#D1D1D6', marginBottom: '4px' }}>
-                        Audio File (MP3) *
+                        Audio File (MP3, max 50 MB) *
                       </label>
                       <input
                         type="file"
@@ -994,7 +1002,7 @@ function CockpitModalContent() {
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 600, color: '#D1D1D6' }}>Replace Audio (Optional)</label>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: '#D1D1D6' }}>Replace Audio (Optional, max 50 MB)</label>
                 <input
                   type="file"
                   accept="audio/mp3,audio/mpeg"

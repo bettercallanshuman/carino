@@ -8,12 +8,29 @@ export const dynamic = 'force-dynamic';
 // ─────────────────────────────────────────────────────────────────────────────
 // CARIÑO — Favourite Tracks API
 // Persists and synchronizes favourite tracks scoped strictly to the authenticated user ID.
+// Note: Local disk persistence (.storage/favorites.json) is strictly a local dev fallback;
+// production serverless runtimes (e.g. Vercel /var/task) are read-only and must never mkdir .storage.
 // ─────────────────────────────────────────────────────────────────────────────
+
+function shouldUseLocalDiskFavorites(): boolean {
+  if (
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+    process.cwd().startsWith('/var/task')
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export async function GET(req: NextRequest) {
   try {
     const authRes = await requireAuth(req);
     if (isAuthError(authRes)) return authRes;
+
+    if (!shouldUseLocalDiskFavorites()) {
+      return NextResponse.json({ persisted: false });
+    }
 
     const songIds = await getLocalFavorites(authRes.id);
     return NextResponse.json({ songIds });
@@ -35,6 +52,10 @@ export async function POST(req: NextRequest) {
 
     if (!songId || typeof songId !== 'string') {
       return NextResponse.json({ error: 'Valid songId is required' }, { status: 400 });
+    }
+
+    if (!shouldUseLocalDiskFavorites()) {
+      return NextResponse.json({ success: true, persisted: false });
     }
 
     const { songIds, isFavorited } = await toggleLocalFavorite(authRes.id, songId.trim());
@@ -60,6 +81,10 @@ export async function DELETE(req: NextRequest) {
 
     if (!songId || typeof songId !== 'string') {
       return NextResponse.json({ error: 'Valid songId is required' }, { status: 400 });
+    }
+
+    if (!shouldUseLocalDiskFavorites()) {
+      return NextResponse.json({ success: true, isFavorited: false, persisted: false });
     }
 
     const current = await getLocalFavorites(authRes.id);

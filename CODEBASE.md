@@ -254,6 +254,16 @@ To prevent re-introducing bugs that were previously resolved, keep these histori
 
 ## 8. Recent Change Ledger
 
+### 2026-12-16 — Direct-to-Supabase Signed Audio Upload & Favorites Serverless Guard
+
+* **User Intent**: Bypass Vercel's 4.5 MB serverless request body limit (HTTP 413) for audio uploads by using direct-to-Supabase signed upload URLs (supporting up to Supabase Storage's 50 MB bucket limit), and eliminate `/var/task/.storage` `mkdir` errors in `/api/favorites` on Vercel production.
+* **Architectural Fix**:
+  1. **[app/api/upload/signed-url/route.ts](file:///c:/Users/iaman/carino/app/api/upload/signed-url/route.ts)**: Enforces `requireAdmin(req)`, validates bucket (`audio` / `covers`), filename, and 50 MB / 10 MB size limits, checks `isServiceRoleConfigured()` cleanly (failing closed in production if missing, returning `{ mock: true }` in offline/dev-cookie mode), and mints `{ signedUrl, token, path }` via `supabase.storage.from(bucket).createSignedUploadUrl(path)`.
+  2. **[lib/supabase/storage.ts](file:///c:/Users/iaman/carino/lib/supabase/storage.ts)**: Updated `uploadAudio(file)` to validate the 50 MB limit client-side, call `POST /api/upload/signed-url` for `{ path, token }`, upload directly from browser to Supabase Storage via `createClient().storage.from('audio').uploadToSignedUrl(path, token, file)` (without sending the audio binary through Vercel), and preserve `/api/upload/file` fallback only when `mock: true` in local dev.
+  3. **[components/modals/CockpitModal.tsx](file:///c:/Users/iaman/carino/components/modals/CockpitModal.tsx)**: Added client-side 50 MB audio validation before upload and labeled the audio inputs with the 50 MB limit; submits resulting storage path and metadata to `/api/songs`.
+  4. **[app/api/favorites/route.ts](file:///c:/Users/iaman/carino/app/api/favorites/route.ts) & [lib/storage/local.ts](file:///c:/Users/iaman/carino/lib/storage/local.ts)**: Skipped `.storage/favorites.json` disk operations in production / serverless runtimes (`NODE_ENV === 'production'`, `VERCEL`, `/var/task`) and guarded `ensureDirs()` in `local.ts` so `mkdir '/var/task/.storage'` is never attempted in production.
+* **Protected Systems Fully Preserved**: `AudioEngine.tsx`, `playerStore.ts`, `ExpandedPlayer.tsx`, `AlbumCarousel.tsx`, `lib/realtime/roomSync.ts`, room-leaving logic, GIF cropper bypass, and PWA safe-area styles were 100% untouched.
+
 ### 2026-11-23 — Production Upload Failure After Supabase Project Pause/Resume
 
 * **User Intent**: Restore both audio (Cockpit) and banner image uploads which failed after the Supabase project was paused and then resumed.
